@@ -1,81 +1,98 @@
-// Kampung Kick v2 — ball physics only: friction, wall bounces, goal
-// detection, dribble follow and the nearest-player search. No match state
-// lives here; the world calls these helpers and decides what a goal or a
-// steal means.
-import { BALL_FRICTION, BALL_R, GOAL_DEPTH, GOAL_MOUTH, PITCH, PLAYER_R } from './config.js';
+// Ball physics only: rolling friction, bounces off the street walls, and the goal line.
+// The pitch is a walled street court, so there are no throw-ins: the ball bounces off the
+// top and bottom walls and off the left and right walls everywhere except inside a goal
+// mouth, where it may cross the line and score. Nothing here knows about teams or screens.
 
-export function dist(ax, ay, bx, by) {
-  return Math.hypot(ax - bx, ay - by);
+import { BALL, GOAL, PITCH } from './config.js';
+
+export function clamp(value, min, max) {
+  return value < min ? min : value > max ? max : value;
 }
 
-/** Move a loose ball one step: friction, then walls. Returns 'goal-home' | 'goal-away' | null. */
-export function stepLooseBall(ball, dt) {
-  const keep = Math.pow(BALL_FRICTION, dt);
-  ball.vx *= keep;
-  ball.vy *= keep;
-  ball.x += ball.vx * dt;
-  ball.y += ball.vy * dt;
-  return bounceWalls(ball);
+export function distance(ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+export function pitchCentreY() {
+  return PITCH.y + PITCH.height / 2;
+}
+
+/** True when (x, y) is inside a goal mouth's vertical span. */
+export function inMouth(y) {
+  const centre = pitchCentreY();
+  return y > centre - GOAL.mouthHalf && y < centre + GOAL.mouthHalf;
+}
+
+export function goalLineX(team) {
+  // 'home' defends the left line and attacks the right one.
+  return team === 'home' ? PITCH.x : PITCH.x + PITCH.width;
+}
+
+export function attackLineX(team) {
+  return team === 'home' ? PITCH.x + PITCH.width : PITCH.x;
 }
 
 /**
- * Keep the ball inside the pitch. The top and bottom walls always bounce;
- * the end walls bounce too, except inside a goal mouth — crossing there is
- * a goal. Returns which goal was scored in, or null.
+ * Move a loose ball one step. Returns 'home' when the ball crossed the right line inside the
+ * mouth (a Kampung goal), 'away' when it crossed the left line, or null. The ball may travel
+ * into the net (up to GOAL.depth past the line) and is then held there by the net.
  */
-export function bounceWalls(ball) {
-  if (ball.y - BALL_R < PITCH.y) {
-    ball.y = PITCH.y + BALL_R;
-    ball.vy = Math.abs(ball.vy);
+export function stepBall(ball, dt) {
+  const damp = Math.exp(-BALL.friction * dt);
+  ball.vx *= damp;
+  ball.vy *= damp;
+  ball.x += ball.vx * dt;
+  ball.y += ball.vy * dt;
+
+  // Top and bottom street walls: always a bounce.
+  if (ball.y < PITCH.y + BALL.radius) {
+    ball.y = PITCH.y + BALL.radius;
+    ball.vy = Math.abs(ball.vy) * BALL.wallBounce;
+  } else if (ball.y > PITCH.y + PITCH.height - BALL.radius) {
+    ball.y = PITCH.y + PITCH.height - BALL.radius;
+    ball.vy = -Math.abs(ball.vy) * BALL.wallBounce;
   }
-  if (ball.y + BALL_R > PITCH.y + PITCH.h) {
-    ball.y = PITCH.y + PITCH.h - BALL_R;
-    ball.vy = -Math.abs(ball.vy);
-  }
-  const inMouth = ball.y > GOAL_MOUTH.top && ball.y < GOAL_MOUTH.bottom;
-  if (ball.x - BALL_R < PITCH.x) {
-    // Left goal: away (blue) attacks left, so a ball crossing here is away's goal.
-    if (inMouth) return 'goal-away';
-    ball.x = PITCH.x + BALL_R;
-    ball.vx = Math.abs(ball.vx);
-  }
-  if (ball.x + BALL_R > PITCH.x + PITCH.w) {
-    if (inMouth) return 'goal-home';
-    ball.x = PITCH.x + PITCH.w - BALL_R;
-    ball.vx = -Math.abs(ball.vx);
+
+  const left = PITCH.x;
+  const right = PITCH.x + PITCH.width;
+  if (ball.x < left + BALL.radius) {
+    if (inMouth(ball.y)) {
+      if (ball.x < left - GOAL.depth) {
+        ball.x = left - GOAL.depth;
+        ball.vx = 0;
+        ball.vy *= 0.5;
+      }
+      if (ball.x + BALL.radius < left) return 'away';
+    } else {
+      ball.x = left + BALL.radius;
+      ball.vx = Math.abs(ball.vx) * BALL.wallBounce;
+    }
+  } else if (ball.x > right - BALL.radius) {
+    if (inMouth(ball.y)) {
+      if (ball.x > right + GOAL.depth) {
+        ball.x = right + GOAL.depth;
+        ball.vx = 0;
+        ball.vy *= 0.5;
+      }
+      if (ball.x - BALL.radius > right) return 'home';
+    } else {
+      ball.x = right - BALL.radius;
+      ball.vx = -Math.abs(ball.vx) * BALL.wallBounce;
+    }
   }
   return null;
 }
 
-/** Where the ball sits at a carrier's feet, a step ahead in their facing. */
-export function dribbleSpot(player) {
-  const fx = player.faceX || 1;
-  const fy = player.faceY || 0;
-  return { x: player.x + fx * (PLAYER_R + BALL_R + 2), y: player.y + fy * (PLAYER_R + BALL_R + 2) };
+/** Speed of a shot from a charge time in seconds (0..BALL.chargeMax). */
+export function shotPower(chargeSeconds) {
+  if (chargeSeconds <= 0.02) return BALL.tapPower;
+  const held = Math.min(chargeSeconds, BALL.chargeMax) / BALL.chargeMax;
+  return BALL.tapPower + (1 - BALL.tapPower) * held;
 }
 
-/** The nearest player to a point, optionally within a max range. */
-export function nearestPlayer(players, x, y, maxRange) {
-  let best = null;
-  let bestD = maxRange === undefined ? Infinity : maxRange;
-  for (const p of players) {
-    const d = dist(p.x, p.y, x, y);
-    if (d < bestD) {
-      bestD = d;
-      best = p;
-    }
-  }
-  return best;
-}
-
-/** Clamp a player inside the pitch (players never leave it). */
-export function clampToPitch(player) {
-  player.x = Math.max(PITCH.x + PLAYER_R, Math.min(PITCH.x + PITCH.w - PLAYER_R, player.x));
-  player.y = Math.max(PITCH.y + PLAYER_R, Math.min(PITCH.y + PITCH.h - PLAYER_R, player.y));
-}
-
-/** Goal mouth centre, for aiming shots and goal kicks. */
-export function goalMouthCenter(side) {
-  const x = side === 'left' ? PITCH.x - GOAL_DEPTH : PITCH.x + PITCH.w + GOAL_DEPTH;
-  return { x, y: (GOAL_MOUTH.top + GOAL_MOUTH.bottom) / 2 };
+export function shotSpeed(power, lowStamina) {
+  const speed = BALL.shotBase + BALL.shotExtra * power;
+  return lowStamina ? speed * 0.75 : speed;
 }

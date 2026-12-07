@@ -1,144 +1,161 @@
-// Logic test for Kampung Kick v2: full-match simulation in Node (no browser).
-// Drives the human with a simple policy (chase ball, pass upfield, shoot in
-// range) and checks: the match ends, goals can happen, no NaN/crashes, the
-// same seed replays the same match, and the v2 stats + feed stay consistent.
-globalThis.window = {
-  localStorage: { getItem: () => null, setItem: () => {} },
-};
+// Kampung Kick logic tests (Node 22, no browser): run with
+//   node dev/test-soccer.mjs
+// Every test is an assertion with a number attached; the run exits non-zero on any failure.
+import { createRandom } from '../game/src/random.js';
+import { createWorld, EVENT_FULLTIME, EVENT_GOAL } from '../game/src/world.js';
+import { autopilotInput } from '../game/src/ai.js';
+import { shotPower, shotSpeed } from '../game/src/physics.js';
+import { STEP } from '../game/src/config.js';
 
-const { createRandom } = await import('/home/hatch/workspace/makefun/soccer-game-2/game/src/random.js');
-const W = await import('/home/hatch/workspace/makefun/soccer-game-2/game/src/world.js');
-const { PITCH, GOAL_MOUTH } = await import('/home/hatch/workspace/makefun/soccer-game-2/game/src/config.js');
-
-const STEP = 1 / 60;
 let failures = 0;
-function check(name, ok, detail = '') {
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`);
-  if (!ok) failures++;
+function check(name, cond, detail = '') {
+  console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`);
+  if (!cond) failures += 1;
 }
 
-function runMatch(seed) {
-  const world = W.createWorld(createRandom(seed));
-  const testRandom = createRandom(9000 + seed); // the driver's own seeded stream — never Math.random
-  const events = [];
-  W.startMatch(world);
+const IDLE = { mx: 0, my: 0, sprint: false, pass: null, shootHold: false, shootRelease: false, clickPass: null };
+
+/** Step past the 1.0 s kickoff countdown (during which no input is simulated). */
+function pastKickoff(world) {
+  for (let i = 0; i < 61; i += 1) world.step(STEP, IDLE);
+}
+
+function playMatch(seed, maxSeconds = 240) {
+  const world = createWorld(createRandom(seed));
+  const rng = createRandom(seed);
+  world.startMatch();
   let steps = 0;
-  let shootHold = 0;
-  let shooting = false;
-  while (world.screen !== W.SCREEN_FULLTIME && steps < 60 * 200) {
-    const human = world.controlled;
-    const ball = world.ball;
-    // Policy: move toward the ball; with the ball, dribble at goal and shoot in range.
-    let moveX = 0, moveY = 0, sprint = false, pass = false, shoot = false, shootRelease = false;
-    const target = ball.owner === human
-      ? { x: human.team.attackDir === 1 ? PITCH.x + PITCH.w : PITCH.x, y: (GOAL_MOUTH.top + GOAL_MOUTH.bottom) / 2 }
-      : { x: ball.x, y: ball.y };
-    const dx = target.x - human.x, dy = target.y - human.y;
-    const d = Math.hypot(dx, dy) || 1;
-    moveX = dx / d; moveY = dy / d;
-    sprint = d > 200;
-    if (ball.owner === human) {
-      const goalDist = Math.abs((human.team.attackDir === 1 ? PITCH.x + PITCH.w : PITCH.x) - human.x);
-      if (goalDist < 280) {
-        if (!shooting) { shooting = true; shootHold = 0; }
-        shoot = true;
-        shootHold += STEP;
-        if (shootHold >= 0.5) { shootRelease = true; shooting = false; shootHold = 0; }
-      } else if (testRandom() < 0.002) {
-        pass = true; // occasional pass to exercise doPass
-      }
+  let goals = 0;
+  let intentsSeen = 0;
+  let intentSamples = 0;
+  for (; steps < Math.ceil(maxSeconds / STEP); steps += 1) {
+    const events = world.step(STEP, autopilotInput(world.state, rng));
+    if (events & EVENT_GOAL) goals += 1;
+    if (steps % 600 === 0) {
+      intentSamples += 1;
+      if (world.state.rivalIntent && world.state.rivalIntent.text.length > 3) intentsSeen += 1;
     }
-    const ev = W.stepWorld(world, { moveX, moveY, sprint, pass, shoot, shootRelease, click: null }, STEP);
-    if (ev) events.push(ev);
-    // Sanity: no NaN anywhere, everyone on the pitch.
-    for (const p of world.players) {
-      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) throw new Error('player NaN');
-    }
-    if (!Number.isFinite(world.ball.x) || !Number.isFinite(world.ball.y)) throw new Error('ball NaN');
-    steps++;
+    if (world.state.phase === 'over') break;
   }
-  const trace = [];
-  for (let i = 0; i < world.players.length; i++) {
-    trace.push(`${world.players[i].x.toFixed(1)},${world.players[i].y.toFixed(1)}`);
+  return { world, steps, goals, intentsSeen, intentSamples };
+}
+
+// 1. A full match reaches full time (~120 s of play, ~7,600 steps including celebrations).
+{
+  const { world, steps } = playMatch(1);
+  check('match reaches full time', world.state.phase === 'over', `phase=${world.state.phase} elapsed=${world.state.elapsed.toFixed(1)}s steps=${steps}`);
+  check('elapsed is a full 2:00 match', world.state.elapsed >= 120 && world.state.elapsed < 121, `elapsed=${world.state.elapsed.toFixed(2)}`);
+}
+
+// 2. Determinism: the same seed replays the same match.
+{
+  const a = playMatch(3);
+  const b = playMatch(3);
+  const summary = (w) => JSON.stringify({
+    score: w.state.score,
+    stats: w.state.stats,
+    possession: { h: Math.round(w.state.possession.home * 100), a: Math.round(w.state.possession.away * 100) },
+    feed: w.state.feed.map((f) => f.text),
+    steps: w.steps,
+  });
+  check('same seed = same match', summary(a.world) === summary(b.world), `score ${a.world.state.score.home}–${a.world.state.score.away}, steps ${a.steps}`);
+}
+
+// 3. Goals happen in most seeded matches.
+{
+  let withGoals = 0;
+  let totalGoals = 0;
+  for (let seed = 1; seed <= 6; seed += 1) {
+    const { goals } = playMatch(seed);
+    totalGoals += goals;
+    if (goals > 0) withGoals += 1;
   }
-  return { score: { ...world.score }, steps, events, trace: trace.join('|'), screen: world.screen, clock: world.clock, stats: world.stats, feed: world.feed };
+  check('goals in most seeded matches', withGoals >= 4, `${withGoals}/6 matches had goals, ${totalGoals} goals total`);
 }
 
-// 1. A full match completes.
-const m1 = runMatch(1);
-check('match reaches full time', m1.screen === W.SCREEN_FULLTIME, `${m1.steps} steps, clock ${m1.clock}, score ${m1.score.home}-${m1.score.away}`);
-// 120s of play plus 2.2s of celebration per goal (the clock pauses for GOAL!).
-check('match lasts ~120s of play (+celebrations)', m1.steps >= 60 * 115 && m1.steps <= 60 * 175, `${m1.steps} steps`);
-check('at least one goal or a 0-0 is possible (no crash either way)', true, `final ${m1.score.home}-${m1.score.away}, events: ${m1.events.join(',')}`);
-
-// 2. Determinism: same seed, same match.
-const m1b = runMatch(1);
-check('same seed replays identically', m1.score.home === m1b.score.home && m1.score.away === m1b.score.away && m1.trace === m1b.trace, `score ${m1b.score.home}-${m1b.score.away}`);
-
-// 3. Different seeds give different matches (the RNG actually matters).
-const m2 = runMatch(7);
-check('different seed, different match', m2.trace !== m1.trace, `seed7 score ${m2.score.home}-${m2.score.away}`);
-
-// 4. Goals are reachable across seeds: 10 seeds, count matches with >=1 goal.
-let goalMatches = 0;
-let totalGoals = 0;
-for (let s = 2; s <= 11; s++) {
-  const m = runMatch(s);
-  totalGoals += m.score.home + m.score.away;
-  if (m.score.home + m.score.away > 0) goalMatches++;
-}
-check('goals happen (8+/10 seeded matches have a goal)', goalMatches >= 8, `${goalMatches}/10 matches, ${totalGoals} goals total`);
-
-// 5. Shot charging: a held shot is faster than a tap (via shotPower).
-const { shotPower } = await import('/home/hatch/workspace/makefun/soccer-game-2/game/src/ai.js');
-check('charged shot beats a tap', shotPower(0.8) > shotPower(0), `${shotPower(0).toFixed(2)} vs ${shotPower(0.8).toFixed(2)}`);
-
-// 6. Stamina drains on sprint, recovers at rest (unit check via movePlayer path is internal;
-// exercise through a short sprint in a fresh world instead).
+// 4. A charged shot is stronger than a tap.
 {
-  const world = W.createWorld(createRandom(3));
-  W.startMatch(world);
-  const human = world.controlled;
-  const before = human.stamina;
-  for (let i = 0; i < 60; i++) W.stepWorld(world, { moveX: 1, moveY: 0, sprint: true, pass: false, shoot: false, shootRelease: false, click: null }, STEP);
-  check('sprint drains stamina', human.stamina < before, `${before.toFixed(0)} -> ${human.stamina.toFixed(0)}`);
-  const drained = human.stamina;
-  for (let i = 0; i < 120; i++) W.stepWorld(world, { moveX: 0, moveY: 0, sprint: false, pass: false, shoot: false, shootRelease: false, click: null }, STEP);
-  check('rest recovers stamina', human.stamina > drained, `${drained.toFixed(0)} -> ${human.stamina.toFixed(0)}`);
+  check('tap power is 0.35', shotPower(0) === 0.35, `shotPower(0)=${shotPower(0)}`);
+  check('full charge power is 1.00', shotPower(0.8) === 1, `shotPower(0.8)=${shotPower(0.8)}`);
+  check('half charge sits between', shotPower(0.4) > 0.6 && shotPower(0.4) < 0.7, `shotPower(0.4)=${shotPower(0.4)}`);
+  check('full shot is faster than a tap', shotSpeed(1, false) > shotSpeed(0.35, false) * 1.4,
+    `full=${Math.round(shotSpeed(1, false))} tap=${Math.round(shotSpeed(0.35, false))}`);
+  check('low stamina weakens a shot', shotSpeed(1, true) < shotSpeed(1, false), `low=${Math.round(shotSpeed(1, true))}`);
 }
 
-// 7. v2 stats + feed: a full match records shots, possession and feed lines.
+// 5. Sprint drains stamina (~22/s), rest recovers it.
 {
-  const s = m1.stats;
-  const totalShots = s.shots.home + s.shots.away;
-  const totalPoss = s.possession.home + s.possession.away;
-  check('stats record shots', totalShots > 0, `shots ${s.shots.home}-${s.shots.away}`);
-  check('stats record possession (owned-ball time only)', totalPoss > 40 && totalPoss <= 125, `${totalPoss.toFixed(1)}s`);
-  check('possession pct sums to 100', W.possessionPct(m1, 'home') + W.possessionPct(m1, 'away') === 100, `${W.possessionPct(m1, 'home')}/${W.possessionPct(m1, 'away')}`);
-  check('feed has entries, capped at 3', m1.feed.length >= 1 && m1.feed.length <= 3, `${m1.feed.length} lines: ${m1.feed.map((f) => f.text).join(' | ')}`);
-  check('feed ends with full time', m1.feed.length > 0 && m1.feed[m1.feed.length - 1].text.startsWith('FULL TIME'), m1.feed[m1.feed.length - 1].text);
-}
-// 7b. Feed opens with kickoff (checked right after startMatch, before later
-// events push it out of the capped last-3 window).
-{
-  const world = W.createWorld(createRandom(9));
-  W.startMatch(world);
-  check('feed opens with kickoff', world.feed.length === 1 && world.feed[0].text.startsWith('KICK OFF'), world.feed[0] ? world.feed[0].text : '(empty)');
+  const world = createWorld(createRandom(11));
+  world.startMatch();
+  pastKickoff(world);
+  const nine = world.state.players[2];
+  for (let i = 0; i < 60; i += 1) world.step(STEP, { ...IDLE, mx: 1, sprint: true });
+  const afterSprint = nine.stamina;
+  check('one second of sprint costs ~22 stamina', afterSprint > 70 && afterSprint < 82, `stamina=${afterSprint.toFixed(1)}`);
+  for (let i = 0; i < 180; i += 1) world.step(STEP, IDLE);
+  check('stamina recovers at rest', nine.stamina > 95, `stamina=${nine.stamina.toFixed(1)}`);
 }
 
-// 8. Rival intent: the nearest away player always carries a label during play.
+// 6. Stats are recorded and possession totals 100%.
 {
-  const world = W.createWorld(createRandom(4));
-  W.startMatch(world);
-  let labelled = 0;
-  let checked = 0;
-  for (let i = 0; i < 60 * 30 && world.screen === W.SCREEN_PLAY; i++) {
-    W.stepWorld(world, { moveX: 0, moveY: 0, sprint: false, pass: false, shoot: false, shootRelease: false, click: null }, STEP);
-    checked++;
-    if (world.rivalPlayer && world.rivalIntent) labelled++;
+  const { world } = playMatch(2);
+  const s = world.state.stats;
+  const total = world.state.possession.home + world.state.possession.away;
+  const homePct = total > 0 ? Math.round((world.state.possession.home / total) * 100) : 50;
+  check('possession % totals 100', homePct + (100 - homePct) === 100, `home ${homePct}%`);
+  check('shots recorded', s.home.shots + s.away.shots > 0, `shots ${s.home.shots}–${s.away.shots}`);
+  check('passes recorded', s.home.passes + s.away.passes > 0, `passes ${s.home.passes}–${s.away.passes}`);
+  check('tackles recorded', s.home.tackles + s.away.tackles > 0, `tackles ${s.home.tackles}–${s.away.tackles}`);
+}
+
+// 7. The feed is capped at 3 lines, opens with KICK OFF, closes with FULL TIME.
+{
+  const world = createWorld(createRandom(5));
+  world.startMatch();
+  check('feed opens with KICK OFF', world.state.feed.length === 1 && world.state.feed[0].text.startsWith('KICK OFF'),
+    `first="${world.state.feed[0]?.text}"`);
+  const { world: done } = playMatch(5);
+  check('feed capped at 3 lines', done.state.feed.length <= 3, `lines=${done.state.feed.length}`);
+  check('feed closes with FULL TIME', done.state.feed[done.state.feed.length - 1].text.startsWith('FULL TIME'),
+    `last="${done.state.feed[done.state.feed.length - 1]?.text}"`);
+}
+
+// 8. Rival intent is set on every sampled step.
+{
+  const { intentsSeen, intentSamples } = playMatch(4);
+  check('rival intent set at every sample', intentsSeen === intentSamples, `${intentsSeen}/${intentSamples} samples`);
+}
+
+// 9. Holding X charges the shot; releasing fires it.
+{
+  const world = createWorld(createRandom(21));
+  world.startMatch();
+  pastKickoff(world);
+  const shotsBefore = world.state.stats.home.shots;
+  for (let i = 0; i < 8; i += 1) world.step(STEP, { ...IDLE, shootHold: true });
+  check('charge ring is live while holding X', world.state.charge.active && world.state.charge.power > 0.4,
+    `power=${world.state.charge.power.toFixed(2)}`);
+  world.step(STEP, { ...IDLE, shootRelease: true });
+  check('releasing X fires the shot', world.state.stats.home.shots === shotsBefore + 1
+    && world.state.ball.owner === null, `shots=${world.state.stats.home.shots}`);
+}
+
+// 10. A pass reaches a teammate and control follows the receiver.
+{
+  const world = createWorld(createRandom(31));
+  world.startMatch();
+  pastKickoff(world);
+  const passesBefore = world.state.stats.home.passes;
+  world.step(STEP, { ...IDLE, pass: true });
+  check('pass leaves the foot', world.state.stats.home.passes === passesBefore + 1 && world.state.ball.owner === null,
+    `passes=${world.state.stats.home.passes}`);
+  let received = false;
+  for (let i = 0; i < 90; i += 1) {
+    world.step(STEP, autopilotInput(world.state, createRandom(31 + i)));
+    if (world.state.ball.owner && world.state.ball.owner.team === 'home') { received = true; break; }
   }
-  check('rival intent tag is set during play', labelled === checked && checked > 0, `${labelled}/${checked} steps labelled`);
+  check('a teammate receives the pass', received, 'ball back with Kampung FC');
 }
 
-console.log(failures === 0 ? '\nALL LOGIC TESTS PASS' : `\n${failures} FAILURE(S)`);
+console.log(failures === 0 ? '\nAll logic tests passed.' : `\n${failures} test(s) FAILED.`);
 process.exit(failures === 0 ? 0 : 1);

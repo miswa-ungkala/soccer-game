@@ -1,85 +1,96 @@
-// Kampung Kick v2 — all sound is synthesised with WebAudio, so the game
-// ships no audio files at all. A kick is a falling sine thump, a whistle is
-// a warbling square wave, a goal is a burst of filtered noise (the crowd).
-// Audio starts only after a user gesture; M toggles mute.
+// Synthesised WebAudio effects: no audio files, no network. Every sound is a short
+// oscillator or filtered-noise envelope built on first use. Nothing here is needed for the
+// game to run; a browser without audio just stays silent.
+
 export function createAudio() {
-  let ctx = null;
+  let context = null;
   let muted = false;
 
   function ensure() {
-    if (!ctx) {
+    if (!context) {
       try {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        ctx = AC ? new AC() : null;
+        const Ctor = window.AudioContext || window.webkitAudioContext;
+        context = new Ctor();
       } catch {
-        ctx = null;
+        return null;
       }
     }
-    if (ctx && ctx.state === 'suspended') void ctx.resume();
-    return ctx;
+    if (context.state === 'suspended') context.resume().catch(() => {});
+    return context;
   }
 
-  function tone(freqFrom, freqTo, seconds, type, gain) {
-    const ac = ensure();
-    if (!ac || muted) return;
-    const t = ac.currentTime;
-    const osc = ac.createOscillator();
-    const g = ac.createGain();
+  function tone(freq, endFreq, seconds, type, volume, delay) {
+    const ctx = ensure();
+    if (!ctx || muted) return;
+    const t0 = ctx.currentTime + (delay || 0);
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
     osc.type = type;
-    osc.frequency.setValueAtTime(freqFrom, t);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(1, freqTo), t + seconds);
-    g.gain.setValueAtTime(gain, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + seconds);
-    osc.connect(g).connect(ac.destination);
-    osc.start(t);
-    osc.stop(t + seconds + 0.02);
+    osc.frequency.setValueAtTime(freq, t0);
+    if (endFreq !== freq) osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t0 + seconds);
+    gain.gain.setValueAtTime(volume, t0);
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + seconds);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t0);
+    osc.stop(t0 + seconds + 0.02);
   }
 
-  function noise(seconds, gain) {
-    const ac = ensure();
-    if (!ac || muted) return;
-    const len = Math.floor(ac.sampleRate * seconds);
-    const buffer = ac.createBuffer(1, len, ac.sampleRate);
+  function noise(seconds, volume, cutoff, delay) {
+    const ctx = ensure();
+    if (!ctx || muted) return;
+    const t0 = ctx.currentTime + (delay || 0);
+    const length = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
     const data = buffer.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    const src = ac.createBufferSource();
-    src.buffer = buffer;
-    const filter = ac.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 900;
-    filter.Q.value = 0.6;
-    const g = ac.createGain();
-    g.gain.value = gain;
-    src.connect(filter).connect(g).connect(ac.destination);
-    src.start();
+    for (let i = 0; i < length; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / length);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = cutoff;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(volume, t0);
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + seconds);
+    source.connect(filter).connect(gain).connect(ctx.destination);
+    source.start(t0);
   }
 
   return {
-    unlock() {
-      ensure();
+    get muted() {
+      return muted;
     },
     toggleMute() {
       muted = !muted;
       return muted;
     },
+    /** Boot / kick thump. */
     kick() {
-      tone(150, 55, 0.09, 'sine', 0.5);
+      tone(150, 55, 0.12, 'sine', 0.3);
     },
     pass() {
-      tone(220, 140, 0.06, 'sine', 0.25);
+      tone(520, 380, 0.07, 'triangle', 0.16);
     },
-    whistle(long) {
-      tone(2300, 2100, long ? 0.7 : 0.35, 'square', 0.12);
-      if (long) setTimeout(() => tone(2300, 2100, 0.5, 'square', 0.12), 750);
+    shoot() {
+      noise(0.14, 0.22, 2400);
+      tone(220, 90, 0.14, 'sawtooth', 0.1);
+    },
+    bounce() {
+      tone(180, 120, 0.06, 'sine', 0.12);
+    },
+    save() {
+      tone(660, 660, 0.09, 'square', 0.12);
+      tone(880, 880, 0.12, 'square', 0.12, 0.09);
     },
     goal() {
-      noise(1.4, 0.5);
-      tone(523, 523, 0.12, 'triangle', 0.2);
-      setTimeout(() => tone(659, 659, 0.12, 'triangle', 0.2), 130);
-      setTimeout(() => tone(784, 784, 0.25, 'triangle', 0.25), 260);
+      noise(0.9, 0.3, 3200);
+      tone(523, 523, 0.18, 'triangle', 0.18);
+      tone(659, 659, 0.18, 'triangle', 0.18, 0.12);
+      tone(784, 784, 0.3, 'triangle', 0.2, 0.24);
     },
-    click() {
-      tone(660, 660, 0.05, 'triangle', 0.15);
+    /** The referee's whistle: two short blasts for kickoff, one long one for full time. */
+    whistle(long) {
+      tone(2350, 2250, long ? 0.7 : 0.16, 'square', 0.07);
+      if (!long) tone(2350, 2250, 0.16, 'square', 0.07, 0.22);
     },
   };
 }

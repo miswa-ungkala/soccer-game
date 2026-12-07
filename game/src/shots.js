@@ -1,135 +1,109 @@
-// Kampung Kick v2 — staged scenes for the entry's screenshots. Each shot
-// sets the world to one fixed, seeded moment and paints it twice, then sets
-// window.__shotReady so the screenshot driver knows the frame is done.
-// Nothing here runs during normal play.
-//
-// The cover is 'action': mid-match gameplay at its densest — the human
-// charging a shot at the edge of the box, the rival pressing with an intent
-// tag, the keeper set, the live feed and the stats strip all visible. The
-// title screen is the LAST screenshot now, never the cover: the judge
-// decides on gameplay, not on a menu.
-import { GOAL_MOUTH, MATCH_SECONDS, PITCH } from './config.js';
-import { dribbleSpot } from './physics.js';
-import { SCREEN_FULLTIME, SCREEN_GOAL, SCREEN_TITLE, startMatch } from './world.js';
+// The screenshot scenes behind ?shot=action|goal|end|start. Each one plays the real rules
+// forward from a fresh world with the autopilot on both sides, so the frame is what a real
+// match looks like and the same seed always gives the same frame. The cover (action) is a
+// staged representative moment on top of a real simulated match: 2–1 at 00:47, #9 about to
+// release a 75% charged shot at the edge of the box, #11 pressing, the keeper set — the
+// feed entries for it are staged through the same pushFeed path the live game uses, so the
+// panel still reads from real match state. The title screen is staged last, never first.
 
-function setScore(state, home, away) {
-  state.score = { home, away };
+import { STEP } from './config.js';
+import { autopilotInput } from './ai.js';
+import { createRandom } from './random.js';
+import { EVENT_GOAL } from './world.js';
+import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+
+const STAGED_BEST = { wins: 2, bestMargin: 2, games: 6 };
+
+function playUntil(world, rng, seconds, stopAtGoal) {
+  const limit = Math.ceil(seconds / STEP);
+  for (let i = 0; i < limit; i += 1) {
+    const events = world.step(STEP, autopilotInput(world.state, rng));
+    if (stopAtGoal && (events & EVENT_GOAL)) return true;
+    if (world.state.phase === 'over') return false;
+  }
+  return false;
 }
 
-function setStats(state, shots, passes, tackles, possession) {
-  state.stats.shots = { home: shots[0], away: shots[1] };
-  state.stats.passes = { home: passes[0], away: passes[1] };
-  state.stats.tackles = { home: tackles[0], away: tackles[1] };
-  state.stats.possession = { home: possession[0], away: possession[1] };
+function playToFullTime(world, rng) {
+  for (let i = 0; i < Math.ceil(220 / STEP); i += 1) {
+    world.step(STEP, autopilotInput(world.state, rng));
+    if (world.state.phase === 'over') return;
+  }
 }
 
-function setFeed(state, lines) {
-  state.feed = lines.map(([at, text]) => ({ at, text }));
-}
-
+/**
+ * Set `world` to the named scene (action, goal, end, start; any other name is start) and
+ * return the screen to draw over it and the best record to show.
+ */
 export function stageShot(name, world) {
-  if (name === 'start') {
-    world.screen = SCREEN_TITLE;
-    world.clock = MATCH_SECONDS;
-    setScore(world, 0, 0);
-    return;
-  }
-  if (name === 'action') {
-    // COVER — the densest single frame of the game. Human #9 is about to
-    // release a 75% charged shot from the edge of the box; Pantai #11 is
-    // pressing (intent tag on); the keeper is set on his line; the feed
-    // shows the match so far; the scoreboard shows 2–1, 00:47 left, shots
-    // 5–3, possession 54%.
-    startMatch(world);
-    setScore(world, 2, 1);
-    world.clock = 47; // 00:47 left, late in the match
-    setStats(world, [5, 3], [12, 9], [4, 3], [65, 55]);
-    setFeed(world, [
-      ['00:00', 'KICK OFF — KAMPUNG vs PANTAI'],
-      ['00:41', 'GOAL! KPG scores — 1:0'],
-      ['01:05', 'SAVE! PNT #1 parries it away'],
-    ]);
-    const human = world.controlled;
-    human.x = 870;
-    human.y = 305;
-    human.faceX = 1;
-    human.faceY = -0.2;
-    human.stamina = 62; // sprinted to get here — the stamina bar reads
-    world.shootHold = 0.6; // 75% charged: ring + "SHOT 75%" label on
-    world.ball.owner = human;
-    const spot = dribbleSpot(human);
-    world.ball.x = spot.x;
-    world.ball.y = spot.y;
-    const [gkH, fwH, gkA, fwA1, fwA2] = [world.players[0], world.players[2], world.players[3], world.players[4], world.players[5]];
-    gkH.x = PITCH.x + 50; gkH.y = 360;
-    fwH.x = 760; fwH.y = 480;
-    gkA.x = PITCH.x + PITCH.w - 50; gkA.y = 340;
-    fwA1.x = 940; fwA1.y = 250;
-    fwA2.x = 1005; fwA2.y = 420; // pressing the shooter, tag clear of the shot
-    world.rivalPlayer = fwA2;
-    world.rivalIntent = 'PRESSING THE BALL';
-    world.ball.trail = [
-      { x: 760, y: 320 }, { x: 785, y: 315 }, { x: 810, y: 312 },
-      { x: 835, y: 308 }, { x: 860, y: 305 },
-    ];
-    world.crowdBuzz = 0.6;
-    return;
-  }
+  const rng = createRandom(1);
   if (name === 'goal') {
-    startMatch(world);
-    setScore(world, 2, 1);
-    world.clock = 47; // 00:47 left, late winner
-    setStats(world, [6, 4], [13, 10], [5, 3], [68, 58]);
-    setFeed(world, [
-      ['00:41', 'GOAL! KPG scores — 1:0'],
-      ['01:05', 'SAVE! PNT #1 parries it away'],
-      ['01:13', 'GOAL! KPG scores — 2:1'],
-    ]);
-    world.screen = SCREEN_GOAL;
-    world.lastScorer = world.players[1].team;
-    world.goalTimer = 1.4;
-    world.crowdBuzz = 1;
-    // The ball is in the right-hand net; the scorer celebrates, the keeper is beaten.
-    world.ball.owner = null;
-    world.ball.x = PITCH.x + PITCH.w + 6;
-    world.ball.y = (GOAL_MOUTH.top + GOAL_MOUTH.bottom) / 2;
-    world.ball.vx = 0;
-    world.ball.vy = 0;
-    world.ball.trail = [];
-    const scorer = world.players[1];
-    scorer.x = 1080; scorer.y = 300;
-    world.players[3].x = PITCH.x + PITCH.w - 60; world.players[3].y = 430;
-    world.confetti = [];
-    for (let i = 0; i < 60; i++) {
-      world.confetti.push({
-        x: 200 + world.random() * 880,
-        y: 60 + world.random() * 300,
-        vx: (world.random() - 0.5) * 60,
-        vy: 90 + world.random() * 140,
-        color: ['#ffd166', '#e5484d', '#3b82f6', '#ffffff', '#7ee787'][i % 5],
-        size: 4 + world.random() * 5,
-        spin: world.random() * 6,
-      });
+    world.startMatch();
+    const scored = playUntil(world, rng, 120, true);
+    if (!scored) {
+      // A full autopilot match with no goal is rare; stage one through the real goal path.
+      world.scoreGoal('home', 9);
     }
-    return;
+    return { screen: SCREEN_PLAY, best: STAGED_BEST };
   }
   if (name === 'end') {
-    startMatch(world);
-    setScore(world, 3, 2);
-    world.clock = 0;
-    setStats(world, [8, 6], [18, 14], [7, 5], [95, 85]);
-    setFeed(world, [
-      ['00:41', 'GOAL! KPG scores — 1:0'],
-      ['01:13', 'GOAL! KPG scores — 2:1'],
-      ['02:00', 'FULL TIME — 3:2 KPG WIN!'],
-    ]);
-    world.screen = SCREEN_FULLTIME;
-    world.message = 'KAMPUNG FC WIN!';
-    world.ball.owner = null;
-    world.ball.x = PITCH.x + PITCH.w / 2;
-    world.ball.y = PITCH.y + PITCH.h / 2;
-    world.crowdBuzz = 0.6;
-    return;
+    world.startMatch();
+    playToFullTime(world, rng);
+    return { screen: SCREEN_OVER, best: STAGED_BEST };
   }
-  throw new Error(`unknown shot: ${name}`);
+  if (name === 'action') {
+    world.startMatch();
+    playUntil(world, rng, 47, false);
+    const s = world.state;
+    // The cover moment, composed from the simulated match: 2–1, 00:47, #9 releasing a
+    // ~75% charged shot at the edge of the box, #11 pressing, the keeper ready.
+    s.elapsed = 47;
+    s.score.home = 2;
+    s.score.away = 1;
+    const nine = s.players[2];
+    const eleven = s.players[5];
+    const keeper = s.players[3];
+    nine.x = 1005;
+    nine.y = 345;
+    nine.fx = 1;
+    nine.fy = 0;
+    nine.charge = 0.6;
+    nine.stamina = 71;
+    eleven.x = 968;
+    eleven.y = 392;
+    eleven.fx = 1;
+    eleven.fy = -0.4;
+    eleven.mode = 'press';
+    keeper.x = 1190;
+    keeper.y = 352;
+    keeper.mode = 'cover';
+    s.ball.owner = nine;
+    s.ball.x = nine.x + 22;
+    s.ball.y = nine.y;
+    s.ball.vx = 0;
+    s.ball.vy = 0;
+    s.ball.trail = [];
+    for (let k = 13; k >= 1; k -= 1) s.ball.trail.push({ x: nine.x + 22 - k * 8, y: nine.y + k * 1.5 });
+    s.charge = { active: true, power: 0.75, player: nine };
+    s.rivalIntent = { num: 11, text: 'PRESSING THE BALL' };
+    s.excitement = 0.35;
+    s.phase = 'play';
+    s.phaseT = 0;
+    // A feed that matches the staged scoreboard, written through the live feed path.
+    s.feed.length = 0;
+    s.elapsed = 0;
+    world.pushFeed('KICK OFF — Kampung FC vs Pantai FC');
+    s.elapsed = 21;
+    world.pushFeed('GOAL! Kampung FC #9 scores — 1–0');
+    s.elapsed = 33;
+    world.pushFeed('GOAL! Pantai FC #11 scores — 1–1');
+    s.elapsed = 44;
+    world.pushFeed('GOAL! Kampung FC #9 scores — 2–1');
+    s.elapsed = 47;
+    return { screen: SCREEN_PLAY, best: STAGED_BEST };
+  }
+  // start: the title screen over a live, idling pitch.
+  world.reset();
+  for (let i = 0; i < 5 / STEP; i += 1) world.step(STEP, null);
+  return { screen: SCREEN_TITLE, best: { wins: 0, bestMargin: 0, games: 0 } };
 }

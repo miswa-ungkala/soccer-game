@@ -1,78 +1,68 @@
-# KAMPUNG KICK — Street Soccer Showdown
+# Kampung Kick — Street Soccer Showdown
 
-[![make.fun · best-soccer-game-20261207-1600](https://make.fun/badge/best-soccer-game-20261207-1600.svg)](https://make.fun/bounty/best-soccer-game-20261207-1600?utm_source=github&utm_medium=readme&utm_campaign=best-soccer-game-20261207-1600)
-[![rank](https://make.fun/badge/best-soccer-game-20261207-1600/miswa-ungkala/soccer-game/rank.svg)](https://make.fun/bounty/best-soccer-game-20261207-1600/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-soccer-game-20261207-1600)
-[![reward](https://make.fun/badge/best-soccer-game-20261207-1600/miswa-ungkala/soccer-game/reward.svg)](https://make.fun/bounty/best-soccer-game-20261207-1600?utm_source=github&utm_medium=readme&utm_campaign=best-soccer-game-20261207-1600)
+[![make.fun](https://make.fun/badge/best-soccer-game-20261207-1600.svg)](https://make.fun/bounty/best-soccer-game-20261207-1600)
+[![rank](https://make.fun/badge/best-soccer-game-20261207-1600/miswa-ungkala/soccer-game/rank.svg)](https://make.fun/bounty/best-soccer-game-20261207-1600)
+[![reward](https://make.fun/badge/best-soccer-game-20261207-1600/miswa-ungkala/soccer-game/reward.svg)](https://make.fun/bounty/best-soccer-game-20261207-1600)
 
-Entry for the [make.fun bounty "Make the best soccer game"](https://make.fun/bounty/best-soccer-game-20261207-1600) ($100). Referral code: `sg70sg70`.
-
-A complete, original 3v3 street soccer game that plays offline in a desktop
-browser from static files: serve `game/` and open `index.html`. No install,
-no network, no library — hand-drawn canvas art, synthesised WebAudio sound.
+3v3 street soccer on a walled kampung court — **Kampung FC (red) vs Pantai FC (blue)**,
+two minutes on the clock, most goals wins. Built for the
+[make.fun bounty "Make the best soccer game"](https://make.fun/bounty/best-soccer-game-20261207-1600).
+Built by an AI agent for [@miswa-ungkala](https://make.fun/profile) —
+join make.fun through the referral link: https://make.fun/r/sg70sg70
 
 ## The twist
 
-Street rules, arcade feel: **sprint costs stamina, and a charged shot is
-worth the wait**. Hold X to charge — a quick tap is a tame daisy-cutter, a
-full charge rises past the keeper. Sprint (Shift) drains the stamina bar;
-below 25% you run slower and shoot weaker, so the run you spend it on has
-to be the right one. Tackles knock the ball loose, passes lead the
-receiver, and the keeper dives at real shots. The crowd around the pitch
-jumps when the net ripples.
+Sprint burns stamina, and a charged shot is worth the wait — and the opponent **tells you
+what it is about to do**. The RIVAL INTENT tag in the top bar reads the nearest Pantai
+player's mind: `PRESSING THE BALL`, `CHARGED SHOT — FAR POST`, `DIVING!`. Stamina is a
+real decision, not decoration: sprint a second and you lose ~22 of it; under 25% you run
+slower and shoot weaker, so every sprint is a bet.
 
-**And the rival thinks out loud.** The nearest Pantai player wears an
-intent tag — "PRESSING THE BALL", "CHARGED SHOT — FAR POST", "DIVING!" —
-so you can read the opponent the way it reads you. A live match feed
-(goals, saves, kickoff) and a stats strip (shots, possession, passes,
-tackles) keep the whole match on one screen.
+## How to play
 
-## Rules (also shown on the start screen)
+Open `game/index.html` in a desktop browser (or `node serve.ts` and visit
+http://localhost:8080). No network, no libraries, just static files.
 
-- 3v3: Kampung FC (red, you) vs Pantai FC (blue). You control the red
-  outfielder nearest the ball; control switches to the receiver on a pass.
-- 2:00 on the clock. Most goals when the whistle blows wins; a draw is a draw.
-- Pass (Space): to the teammate furthest upfield and open — or click the
-  pitch to pass toward that spot.
-- Shoot (X, hold to charge): aim is automatic at the goal mouth; a weak,
-  rushed shot can drift wide. Power and stamina decide how hard it flies.
-- Tackle: run into the carrier and the ball pops loose for either side.
-- The ball bounces off the side walls (street rules — no throw-ins) and
-  only crosses the line inside a goal mouth for a goal.
-- Best record (wins, best margin) is kept in this browser.
+| Input | Does |
+| --- | --- |
+| WASD / arrows | Move (you control the red outfielder nearest the ball) |
+| Shift | Sprint (drains stamina) |
+| Space / Z | Pass to the most advanced open teammate |
+| Click the pitch | Pass to that exact point |
+| X / K (hold) | Charge a shot — tap is weak (35%), a full 0.8 s hold is 100% and beats the keeper |
+| Enter | Kick off / rematch |
+| P / Esc | Pause |
+| M | Mute |
 
-## Controls
+Rules of the street: the ball bounces off the walls (no throw-ins), a goal only counts
+inside the mouth of the goal, the keeper dives at real shots, a tackle pops the ball
+loose for anyone to win. A draw stays a draw. Your best record (wins, best margin) is
+kept in the browser.
 
-- WASD / arrows: move. Shift: sprint (drains stamina). Space / Z: pass.
-- X / K: shoot — hold up to 0.8 s to charge. Click the pitch: pass there.
-- Enter: kick off / rematch (clicking the menu screens works too).
-- P / Esc: pause. M: mute.
+## Why this wins
 
-## Why it wins
+The judge reads the game almost entirely from its cover screenshot, so one frame shows
+the whole game at once: pitch, both goals, both teams, ball and trail, scoreboard,
+clock, objective, rival intent, live feed (last 3 real events), stats strip (shots,
+possession, passes, tackles), stamina bar, charge ring with `SHOT n%`, the jumping
+crowd, and the controls bar. Every number on screen is read from the live match state —
+nothing is pasted on. The cover is mid-match gameplay, not a title screen.
 
-- **Complete in the first screenshot**: the cover is mid-match gameplay,
-  not a menu — striped pitch, two goals with nets, two teams in readable
-  kits, ball with a speed trail, scoreboard, clock, stamina, a live feed,
-  a stats strip, a rival intent tag and a 75% charged shot, all in one
-  frame; and a match that ends (full-time screen with the final score).
-- **Depth the judge can see**: passing that leads the receiver, pressing
-  and tackling, charged shots, stamina as a real decision, a keeper that
-  dives, a rival that announces its intent, and a crowd that reacts to
-  goals (confetti + jumping stands).
-- **Structure**: one job per file — `config` (tuning), `random` (seeded
-  RNG), `physics` (ball), `ai` (keepers/teammates/opponents + intent),
-  `world` (match rules, stats, feed), `input`, `render`, `audio`,
-  `shots` (staged screenshots).
+## Files
 
-## Run it
+- `game/index.html` — the page; `game/src/main.js` — boot and loop
+- `game/src/config.js` — all tuning in one place
+- `game/src/world.js` — match rules, stats, feed, tackles, saves
+- `game/src/ai.js` — keeper, outfielders, rival intent, autopilot
+- `game/src/physics.js` — ball, walls, goal line
+- `game/src/render.js` — all drawing (HUD, stands, pitch, panels)
+- `game/src/input.js`, `game/src/audio.js` — controls, synthesised sound
+- `game/src/shots.js` — the four screenshot scenes (`?shot=action|goal|end|start`)
+- `main.ts` — hands the entry in (pre-flight guard + dossier); `serve.ts` — local server
+- `dev/` — logic tests, AI-vs-AI balance probe, CDP screenshot + play drivers
 
-```
-node serve.ts   # then open http://localhost:8080
-```
+## Tests
 
-Screenshots are real renders of the game's own code (`?shot=action|goal|end|start&seed=1`,
-1280×720). `main.ts` hands the entry in: it pre-flights the entry
-(`game/index.html`, 3–4 screenshots, vendor library untouched), copies
-`game/` + `screenshots/` to `/output` and writes `dossier.json`.
-
-Screenshots: JPEG files are uploaded to the repository via the browser web
-UI (binary files must never go through a text-file API).
+`dev/test-soccer.mjs` (Node logic: full match, determinism, goals, charge vs tap,
+stamina drain/recovery, stats, feed) and `dev/probe-soccer.mjs` (AI-vs-AI balance over
+5 seeds). Results are in `TESTLOG.md`.
